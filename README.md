@@ -3,14 +3,6 @@
 **Group 26 · EEI6369 Cloud Computing · The Open University of Sri Lanka**
 Case Study 4: E-Commerce & Smart Retail — implemented on **AWS** (the workbook is written for Azure; each Azure service is mapped to its AWS equivalent below).
 
-| Member | Reg. No. | Role |
-|---|---|---|
-| T. Sivanujan | 121423710 | _fill in_ |
-| C. Thirukumaran | 221421139 | _fill in_ |
-| S. Luxshana | 421420763 | _fill in_ |
-| T. Tharmiga | 121427708 | _fill in_ |
-| A. Anthony Pillai | 721435057 | _fill in_ |
-
 ## Architecture
 
 ```
