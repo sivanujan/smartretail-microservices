@@ -1,0 +1,29 @@
+server:
+  port: ${PORT:8080}
+
+spring:
+  application:
+    name: order-service
+  datasource:
+    # No credentials are hardcoded. Values come from environment variables
+    # (App Runner injects DB_PASSWORD from AWS Secrets Manager).
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/luxeretail}
+    username: ${DB_USERNAME:postgres}
+    password: ${DB_PASSWORD:postgres}
+  jpa:
+    hibernate:
+      ddl-auto: update
+    open-in-view: false
+
+inventory:
+  # URL of inventory-service (App Runner service URL in AWS).
+  base-url: ${INVENTORY_URL:http://localhost:8081}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics
+  endpoint:
+    health:
+      show-details: always
