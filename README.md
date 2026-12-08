@@ -1,116 +1,165 @@
-# LuxeRetail – Flash Sale Inventory & Order Microservices
+# SmartRetail – Flash Sale E-Commerce Microservices on AWS
 
 **Group 26 · EEI6369 Cloud Computing · The Open University of Sri Lanka**
-Case Study 4: E-Commerce & Smart Retail — implemented on **AWS** (the workbook is written for Azure; each Azure service is mapped to its AWS equivalent below).
+Case Study 4: E-Commerce & Smart Retail (LuxeRetail) — implemented on **AWS**.
+The workbook is written for Azure, so each Azure service is mapped to its AWS equivalent below.
+
+## Team
+
+| Member | Student ID | Responsibility |
+|---|---|---|
+| T. Sivanujan | 121423710 | discovery-server, api-gateway, docker-compose, CI/CD, AWS deployment |
+| C. Thirukumaran | 221421139 | _service_ |
+| S. Luxshana | 421420763 | _service_ |
+| T. Tharmiga | 121427708 | _service_ |
+| A. Anthony Pillai | 721435057 | _service_ |
 
 ## Architecture
 
 ```
-Global users
-   │
-[CloudFront CDN] ───────► [S3: product images / static assets]
-   │
-[App Runner: inventory-service]   [App Runner: order-service]
-   │                                   │  (calls inventory to reserve stock)
-   └──────────► [RDS PostgreSQL, private subnets] ◄──┘
-
-Secrets Manager (DB password) · IAM roles · CloudWatch · AWS Budgets · Tags
-CI/CD: GitHub Actions → Maven → SonarCloud → Docker → Trivy → ECR → App Runner
+                Client (browser / Postman)
+                          │
+                          ▼
+              ┌────────────────────────┐
+              │  api-gateway  :8080    │  Spring Cloud Gateway (single public entry)
+              └───────────┬────────────┘
+                          │ lb://SERVICE-NAME
+                          ▼
+              ┌────────────────────────┐
+              │ discovery-server :8761 │  Netflix Eureka (service registry)
+              └───────────┬────────────┘
+     ┌──────────┬─────────┼──────────┬───────────────┐
+     ▼          ▼         ▼          ▼               ▼
+ product     customer   order      payment      notification
+ :8081       :8082      :8083      :8084        :8085
+     │          │         │          │               │
+ product_db customer_db order_db payment_db  notification_db   (PostgreSQL, database per service)
 ```
 
-## Azure → AWS mapping
+**Order flow** (inside order-service, every remote call protected by a Resilience4j circuit breaker):
 
-| Workbook (Azure) | This project (AWS) |
-|---|---|
-| Azure App Service (auto-scale) | AWS App Runner |
-| Azure VM Scale Sets | EC2 Auto Scaling Group (comparison only) |
-| Azure CDN | Amazon CloudFront + S3 |
-| Azure SQL | Amazon RDS for PostgreSQL |
-| Azure Key Vault | AWS Secrets Manager |
-| Azure Container Registry | Amazon ECR |
-| Application Insights / Azure Monitor | Amazon CloudWatch |
-| Azure Budgets | AWS Budgets |
+1. Get customer → customer-service
+2. Get product price → product-service
+3. Reserve stock → product-service (`409` if not enough stock)
+4. Create payment → payment-service
+5. Save the order as `CONFIRMED`, or `REJECTED` with a reason
 
-## Services and APIs
+notification-service then reads the order and the customer and creates the message for the buyer.
 
-**inventory-service**
-| Method | Path | Purpose |
+## Services
+
+| Service | Port | Database | Purpose |
+|---|---|---|---|
+| discovery-server | 8761 | – | Eureka registry; every service registers here |
+| api-gateway | 8080 | – | Routes `/api/**` to services through Eureka, with load balancing |
+| product-service | 8081 | product_db | Product catalogue, stock, flash-sale reservation (`@Version` optimistic locking) |
+| customer-service | 8082 | customer_db | Customer CRUD (unique email) |
+| order-service | 8083 | order_db | Order orchestration, circuit breakers and fallbacks |
+| payment-service | 8084 | payment_db | Payment records |
+| notification-service | 8085 | notification_db | Order notifications |
+
+Package layout in every service: `model · repository · dto · exception · service (+impl) · controller · config`.
+
+## API (all through the gateway on port 8080)
+
+| Method | Path | Description |
 |---|---|---|
-| GET | `/api/products` | List products |
-| GET | `/api/products/{id}` | Get one product |
-| POST | `/api/products` | Create product |
-| PUT | `/api/products/{id}` | Update product |
-| DELETE | `/api/products/{id}` | Delete product |
-| POST | `/api/products/{id}/reserve` | Reduce stock (`{"quantity": 2}`); 409 if not enough |
-| GET | `/actuator/health` | Health check (App Runner) |
-
-Stock uses **optimistic locking** (`@Version`) so two buyers cannot oversell the same item during the flash sale.
-
-**order-service**
-| Method | Path | Purpose |
-|---|---|---|
-| POST | `/api/orders` | Place order (`{"productId":1,"quantity":2,"customerEmail":"a@b.com"}`) |
-| GET | `/api/orders` | List orders |
+| GET / POST | `/api/products` | List / create products |
+| GET / PUT / DELETE | `/api/products/{id}` | Read / update / delete a product |
+| POST | `/api/products/{id}/reserve` | Reserve stock `{"quantity":2}` → `409` if insufficient |
+| GET / POST | `/api/customers` | List / create customers |
+| GET / PUT / DELETE | `/api/customers/{id}` | Read / update / delete a customer |
+| GET / POST | `/api/orders` | List / place orders `{"customerId":1,"productId":1,"quantity":2}` |
 | GET | `/api/orders/{id}` | Get one order |
-| GET | `/actuator/health` | Health check |
+| GET / POST | `/api/payments` | List / create payments |
+| GET | `/api/payments/order/{orderId}` | Payment for an order |
+| POST | `/api/notifications/order/{orderId}` | Send a notification for an order |
+
+Every product response includes `servedByPort`, which shows which instance answered (load-balancing demo).
 
 ## Run locally
 
 Requires Docker.
 
 ```bash
-docker compose up --build
+docker compose up -d --build
 ```
 
-```bash
+Open the Eureka dashboard at http://localhost:8761. All services should show **UP**.
+
+```powershell
 # create a product
-curl -X POST localhost:8081/api/products -H "Content-Type: application/json" \
-  -d '{"name":"Silk Saree","price":49.99,"stock":100}'
+Invoke-RestMethod -Method Post -Uri http://localhost:8080/api/products -ContentType "application/json" -Body '{"name":"Silk Saree","description":"Flash sale item","price":49.99,"stock":10}'
 
-# place an order
-curl -X POST localhost:8082/api/orders -H "Content-Type: application/json" \
-  -d '{"productId":1,"quantity":2,"customerEmail":"buyer@example.com"}'
+# create a customer
+Invoke-RestMethod -Method Post -Uri http://localhost:8080/api/customers -ContentType "application/json" -Body '{"name":"Sivanujan","email":"siva@example.com","phone":"0770000000","address":"Kayts"}'
 
-# check stock went down
-curl localhost:8081/api/products/1
+# place an order → CONFIRMED, stock 10 → 8
+Invoke-RestMethod -Method Post -Uri http://localhost:8080/api/orders -ContentType "application/json" -Body '{"customerId":1,"productId":1,"quantity":2}'
+
+# payment and notification
+Invoke-RestMethod http://localhost:8080/api/payments/order/1
+Invoke-RestMethod -Method Post http://localhost:8080/api/notifications/order/1
 ```
 
-Without Docker: run PostgreSQL locally, then `mvn spring-boot:run` in each service folder (set `PORT=8082` for order-service).
+### Tested scenarios
 
-## Configuration (environment variables)
+| Scenario | Result |
+|---|---|
+| Normal order | `CONFIRMED`, stock reduced, payment `SUCCESS`, notification sent |
+| Quantity larger than stock | `REJECTED` – insufficient stock (409 from product-service) |
+| payment-service stopped | First calls fail, then `CircuitBreaker 'paymentService' is OPEN` – fallback, no waiting |
+| payment-service restarted | Circuit goes HALF_OPEN → CLOSED, orders confirmed again |
 
-No credentials are hardcoded. Each service reads:
+Circuit breaker settings: sliding window 5, minimum calls 3, failure threshold 50 %, open state 10 s.
+
+## Configuration
+
+No credentials are hardcoded. Each service reads environment variables:
 
 | Variable | Example |
 |---|---|
-| `DB_URL` | `jdbc:postgresql://<rds-endpoint>:5432/luxeretail?sslmode=require` |
+| `SERVER_PORT` | `8081` |
+| `DB_URL` | `jdbc:postgresql://<host>:5432/product_db` |
 | `DB_USERNAME` | `postgres` |
-| `DB_PASSWORD` | injected by App Runner from **Secrets Manager** |
-| `INVENTORY_URL` (order-service only) | `https://<inventory-app-runner-url>` |
+| `DB_PASSWORD` | from AWS Secrets Manager / GitHub Secrets |
+| `EUREKA_URL` | `http://discovery-server:8761/eureka` |
 
-## CI/CD setup (GitHub → Settings → Secrets and variables → Actions)
+## Azure → AWS mapping
 
-**Secrets:** `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `SONAR_TOKEN`
-**Variables:** `AWS_REGION` (e.g. `ap-southeast-1`), `SONAR_ORG` (your SonarCloud organization key)
+| Workbook (Azure) | This project (AWS) |
+|---|---|
+| Azure Virtual Machines | Amazon EC2 |
+| Azure VM Scale Sets | EC2 Auto Scaling Group |
+| Azure Load Balancer / Application Gateway | Application Load Balancer + Spring Cloud Gateway |
+| Azure CDN | Amazon CloudFront + S3 |
+| Azure Database for PostgreSQL | Amazon RDS for PostgreSQL |
+| Azure Key Vault | AWS Secrets Manager |
+| Azure Container Registry | Amazon ECR |
+| Azure Monitor / Application Insights | Amazon CloudWatch |
+| Azure Cost Management + Budgets | AWS Budgets |
 
-In SonarCloud, create two projects with keys `<SONAR_ORG>_inventory-service` and `<SONAR_ORG>_order-service`, and turn off "Automatic Analysis" for both.
+## CI/CD – DevSecOps pipeline
 
-Pipeline stages (`.github/workflows/devsecops.yml`), run for each service:
+`.github/workflows/devsecops.yml` runs for each service:
+
 1. Maven build + unit tests (Java 17)
-2. SonarCloud scan — stops if the Quality Gate fails
-3. Docker build (multi-stage, non-root), tagged with the commit SHA
-4. Trivy scan — stops on CRITICAL vulnerabilities
+2. SonarCloud scan – stops if the Quality Gate fails
+3. Docker build (multi-stage, non-root user), tagged with the commit SHA
+4. Trivy image scan – stops on CRITICAL vulnerabilities
 5. Push to Amazon ECR (`:sha` and `:latest`)
-6. App Runner automatic deployment from `:latest` (zero downtime)
 
-## AWS setup checklist
+GitHub → Settings → Secrets and variables → Actions:
 
-1. RDS PostgreSQL in private subnets, public access **No**, database `luxeretail`
-2. Secrets Manager secret holding the DB password
-3. ECR repositories: `inventory-service`, `order-service`
-4. Run the pipeline once so both images exist in ECR
-5. App Runner service for each image: port 8080, health check `/actuator/health`, automatic deployment on, VPC connector to reach RDS, env vars above
-6. S3 bucket + CloudFront distribution for product images
-7. AWS Budgets (zero-spend + monthly), tags `Project=LuxeRetail`, `Owner=Group26`, CloudWatch alarms
+- **Secrets:** `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `SONAR_TOKEN`
+- **Variables:** `AWS_REGION`, `SONAR_ORG`
 
-**Clean-up after the viva:** delete App Runner services, RDS, ECR images, CloudFront, S3.
+## AWS deployment
+
+- EC2 instance running the services with Docker Compose, images pulled from ECR
+- Security group: only port **8080** (gateway) open to the public; **8761** (Eureka) restricted to the admin IP
+- RDS PostgreSQL in a private subnet (optional; local Postgres container for the demo)
+- Secrets Manager for the database password, IAM roles, CloudWatch logs, AWS Budgets alerts
+- Tags: `Project=SmartRetail`, `Owner=Group26`
+
+**Clean-up after the viva:** terminate EC2, delete RDS, ECR images, S3/CloudFront and the budget.
