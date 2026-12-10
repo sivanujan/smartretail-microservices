@@ -125,19 +125,6 @@ No credentials are hardcoded. Each service reads environment variables:
 | `DB_PASSWORD` | from AWS Secrets Manager / GitHub Secrets |
 | `EUREKA_URL` | `http://discovery-server:8761/eureka` |
 
-## Azure → AWS mapping
-
-| Workbook (Azure) | This project (AWS) |
-|---|---|
-| Azure Virtual Machines | Amazon EC2 |
-| Azure VM Scale Sets | EC2 Auto Scaling Group |
-| Azure Load Balancer / Application Gateway | Application Load Balancer + Spring Cloud Gateway |
-| Azure CDN | Amazon CloudFront + S3 |
-| Azure Database for PostgreSQL | Amazon RDS for PostgreSQL |
-| Azure Key Vault | AWS Secrets Manager |
-| Azure Container Registry | Amazon ECR |
-| Azure Monitor / Application Insights | Amazon CloudWatch |
-| Azure Cost Management + Budgets | AWS Budgets |
 
 ## CI/CD – DevSecOps pipeline
 
