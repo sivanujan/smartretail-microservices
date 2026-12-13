@@ -7,7 +7,6 @@ public record ProductResponse(
         String name,
         String description,
         BigDecimal price,
-        int stock,
         String imageUrl,
         Long version,
         String servedByPort

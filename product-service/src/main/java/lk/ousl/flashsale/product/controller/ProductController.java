@@ -4,7 +4,6 @@ import jakarta.validation.Valid;
 import java.util.List;
 import lk.ousl.flashsale.product.dto.ProductRequest;
 import lk.ousl.flashsale.product.dto.ProductResponse;
-import lk.ousl.flashsale.product.dto.ReserveRequest;
 import lk.ousl.flashsale.product.service.ProductService;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.*;
@@ -44,10 +43,5 @@ public class ProductController {
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void delete(@PathVariable Long id) {
         service.delete(id);
-    }
-
-    @PostMapping("/{id}/reserve")
-    public ProductResponse reserve(@PathVariable Long id, @Valid @RequestBody ReserveRequest request) {
-        return service.reserve(id, request.quantity());
     }
 }

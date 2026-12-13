@@ -1,29 +1,50 @@
 server:
-  port: ${PORT:8080}
+  port: ${SERVER_PORT:8083}
 
 spring:
   application:
     name: order-service
   datasource:
-    # No credentials are hardcoded. Values come from environment variables
-    # (App Runner injects DB_PASSWORD from AWS Secrets Manager).
-    url: ${DB_URL:jdbc:postgresql://localhost:5432/luxeretail}
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/order_db}
     username: ${DB_USERNAME:postgres}
     password: ${DB_PASSWORD:postgres}
   jpa:
     hibernate:
       ddl-auto: update
-    open-in-view: false
 
-inventory:
-  # URL of inventory-service (App Runner service URL in AWS).
-  base-url: ${INVENTORY_URL:http://localhost:8081}
+eureka:
+  instance:
+    prefer-ip-address: true
+  client:
+    service-url:
+      defaultZone: ${EUREKA_URL:http://localhost:8761/eureka}
+
+resilience4j:
+  circuitbreaker:
+    configs:
+      default:
+        slidingWindowSize: 5
+        minimumNumberOfCalls: 3
+        failureRateThreshold: 50
+        waitDurationInOpenState: 10s
+        registerHealthIndicator: true
+        ignoreExceptions:
+          - org.springframework.web.client.HttpClientErrorException
+    instances:
+      customerService:
+        baseConfig: default
+      productService:
+        baseConfig: default
+      inventoryService:
+        baseConfig: default
+      paymentService:
+        baseConfig: default
 
 management:
   endpoints:
     web:
       exposure:
-        include: health,info,metrics
+        include: health,info,metrics,circuitbreakers
   endpoint:
     health:
       show-details: always

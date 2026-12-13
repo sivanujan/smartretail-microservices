@@ -23,13 +23,10 @@ public class Product {
     @Min(0)
     private BigDecimal price;
 
-    @Min(0)
-    private int stock;
-
     /** URL of the product image served from S3 through CloudFront. */
     private String imageUrl;
 
-    /** Optimistic locking: stops two flash-sale buyers from overselling the same stock. */
+    /** Optimistic locking for concurrent catalog updates. */
     @Version
     private Long version;
 
@@ -41,8 +38,6 @@ public class Product {
     public void setDescription(String description) { this.description = description; }
     public BigDecimal getPrice() { return price; }
     public void setPrice(BigDecimal price) { this.price = price; }
-    public int getStock() { return stock; }
-    public void setStock(int stock) { this.stock = stock; }
     public String getImageUrl() { return imageUrl; }
     public void setImageUrl(String imageUrl) { this.imageUrl = imageUrl; }
     public Long getVersion() { return version; }
