@@ -55,7 +55,7 @@ jobs:
 
       # 4. Container scan: fail on CRITICAL vulnerabilities
       - name: Trivy vulnerability scan
-        uses: aquasecurity/trivy-action@v0.36.0
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           image-ref: ${{ matrix.service }}:${{ github.sha }}
           severity: CRITICAL
@@ -66,7 +66,7 @@ jobs:
       # 5. Push to Amazon ECR (only on push to main, not on pull requests)
       - name: Configure AWS credentials
         if: github.event_name == 'push' && vars.AWS_REGION != ''
-        uses: aws-actions/configure-aws-credentials@v4
+        uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4
         with:
           aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
           aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
@@ -75,7 +75,7 @@ jobs:
       - name: Log in to Amazon ECR
         if: github.event_name == 'push' && vars.AWS_REGION != ''
         id: ecr
-        uses: aws-actions/amazon-ecr-login@v2
+        uses: aws-actions/amazon-ecr-login@4e2d8e39d7a39068ab482ed3757ebcfbe06f5e47 # v2
 
       - name: Push image to ECR
         if: github.event_name == 'push' && vars.AWS_REGION != ''
