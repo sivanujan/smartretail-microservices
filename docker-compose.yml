@@ -1,40 +1,33 @@
-# Local testing only: runs PostgreSQL + both services on your machine.
-#   docker compose up --build
-# inventory-service -> http://localhost:8081   order-service -> http://localhost:8082
 services:
   postgres:
     image: postgres:16-alpine
     environment:
-      POSTGRES_DB: luxeretail
-      POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: postgres
-    ports:
-      - "5432:5432"
+      POSTGRES_USER: ${DB_USERNAME:-postgres}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-postgres}
+    volumes:
+      - ./docker/init-databases.sql:/docker-entrypoint-initdb.d/init-databases.sql:ro
+      - postgres_data:/var/lib/postgresql/data
+    mem_limit: 256m
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USERNAME:-postgres}"]
       interval: 5s
+      timeout: 5s
       retries: 10
 
-  inventory-service:
-    build: ./inventory-service
-    environment:
-      DB_URL: jdbc:postgresql://postgres:5432/luxeretail
-      DB_USERNAME: postgres
-      DB_PASSWORD: postgres
+  smartretail:
+    build: .
     ports:
-      - "8081:8080"
+      - "8080:8080"
+      - "8761:8761"
+    environment:
+      EUREKA_URL: http://localhost:8761/eureka/
+      DB_HOST: postgres
+      DB_USERNAME: ${DB_USERNAME:-postgres}
+      DB_PASSWORD: ${DB_PASSWORD:-postgres}
     depends_on:
       postgres:
         condition: service_healthy
+    stop_grace_period: 45s
 
-  order-service:
-    build: ./order-service
-    environment:
-      DB_URL: jdbc:postgresql://postgres:5432/luxeretail
-      DB_USERNAME: postgres
-      DB_PASSWORD: postgres
-      INVENTORY_URL: http://inventory-service:8080
-    ports:
-      - "8082:8080"
-    depends_on:
-      - inventory-service
+volumes:
+  postgres_data:
