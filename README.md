@@ -6,17 +6,17 @@ The workbook is written for Azure, so each Azure service is mapped to its AWS eq
 
 ## Team
 
-| Member | Student ID | Responsibility |
-|---|---|---|
-| T. Sivanujan | 121423710 | discovery-server, api-gateway, docker-compose, CI/CD, AWS deployment |
-| C. Thirukumaran | 221421139 | _service_ |
-| S. Luxshana | 421420763 | _service_ |
-| T. Tharmiga | 121427708 | _service_ |
-| A. Anthony Pillai | 721435057 | _service_ |
+| Member | Student ID | GitHub | Responsibility |
+|---|---|---|---|
+| T. Sivanujan | 121423710 | `sivanujan` | discovery-server, api-gateway, product-service, Docker setup, CI/CD pipeline, AWS infrastructure and deployment |
+| C. Thirukumaran | 221421139 | `thiru1308` | inventory-service (stock management, reservations, releases) |
+| S. Luxshana | 421420763 | `luxshanasiva` | payment-service |
+| T. Tharmiga | 121427708 | `Tharmiga12` | customer-service |
+| A. Anthony Pillai | 721435057 | `ajanthika510` | order-service (order orchestration, circuit breakers, compensation) |
 
 ## Architecture
 
-In the full local Docker Compose setup, all seven Spring Boot applications run as separate processes inside one application container (`smartretail`), with PostgreSQL in a separate `postgres` container (`postgres_data` volume):
+All seven Spring Boot applications run as separate processes inside one application container (`smartretail`). Locally, PostgreSQL runs in a separate `postgres` container; on AWS, the same image connects to **Amazon RDS for PostgreSQL** in private subnets:
 
 ```
                 Client (browser / Postman)
@@ -60,12 +60,6 @@ In the full local Docker Compose setup, all seven Spring Boot applications run a
 
 Package layout in every service: `model · repository · dto · exception · service (+impl) · controller · config`.
 
-## Repository Status (`main` vs Local)
-
-- **Already on `main`:** `discovery-server/`, `api-gateway/`, `product-service/`, `order-service/`, `docker-compose.yml`, `.github/workflows/devsecops.yml`, `README.md`.
-- **Still local (pending push):** `customer-service/`, `payment-service/`, `inventory-service/`, root `Dockerfile`, `docker/start-services.sh`, `docker/init-databases.sql`, and `docker/migrate-to-inventory.ps1`.
-- **Fresh-clone note:** `docker-compose.yml` builds the single `smartretail` image from the root `Dockerfile` and mounts `./docker/init-databases.sql`. A fresh clone of `main` cannot run `docker compose up --build` until the remaining services (`customer-service`, `payment-service`, `inventory-service`), root `Dockerfile`, and `docker/` scripts are published.
-
 ## API (all through the gateway on port 8080)
 
 | Method | Path | Description |
@@ -75,18 +69,20 @@ Package layout in every service: `model · repository · dto · exception · ser
 | GET | `/api/inventory` | List all inventory records |
 | GET | `/api/inventory/{productId}` | Get available stock for a product |
 | POST | `/api/inventory/{productId}/add` | Add stock `{"quantity":10}` (validates product exists) |
+| POST | `/api/inventory/reserve` · `/api/inventory/release` | Internal: reserve / release stock for an order (called by order-service) |
 | GET / POST | `/api/customers` | List / create customers |
 | GET / PUT / DELETE | `/api/customers/{id}` | Read / update / delete a customer |
 | GET / POST | `/api/orders` | List / place orders `{"customerId":1,"productId":1,"quantity":2}` (supports `Idempotency-Key`) |
 | GET | `/api/orders/{id}` | Get one order |
-| GET / POST | `/api/payments` | List / process payments |
+| POST | `/api/payments` | Process a payment |
+| GET | `/api/payments/{id}` | Get one payment |
 | GET | `/api/payments/order/{orderId}` | Payment for an order |
 
 Every product response includes `servedByPort`, which shows which instance answered (load-balancing demo).
 
-## Run locally (Verified Local Setup)
+## Run locally
 
-Requires Docker and the full local workspace (see **Repository Status** above).
+Requires Docker.
 
 ```powershell
 docker compose up -d --build --remove-orphans
@@ -136,27 +132,55 @@ No credentials are hardcoded. The `smartretail` container and services read envi
 | `DB_PASSWORD` | from AWS Secrets Manager / GitHub Secrets |
 | `EUREKA_URL` | `http://localhost:8761/eureka/` |
 
-## CI/CD – DevSecOps pipeline (Planned / Pending Update)
+## CI/CD – DevSecOps pipeline
 
-`.github/workflows/devsecops.yml` on `main` still contains the earlier multi-service workflow (`inventory-service`, `order-service`) and has not yet been updated for the full 7-service single-image (`smartretail`) setup. Target pipeline stages:
+`.github/workflows/devsecops.yml` runs on every push and pull request to `main`:
 
-1. Maven build + unit tests (Java 17)
-2. SonarCloud scan – stops if the Quality Gate fails
-3. Docker build (multi-stage, non-root user), tagged with the commit SHA
-4. Trivy image scan – stops on CRITICAL vulnerabilities
-5. Push to Amazon ECR (`:sha` and `:latest`)
+1. **Build + unit tests** – Maven `clean verify` for all 7 services (Java 17)
+2. **SAST** – SonarQube Cloud scan of the whole repository; the pipeline stops if the **Quality Gate** fails
+3. **Container build** – one `smartretail` image from the root multi-stage `Dockerfile` (non-root user), tagged with the commit SHA
+4. **Container scan** – Trivy; the pipeline fails on **CRITICAL** vulnerabilities
+5. **Push to Amazon ECR** – `:<commit-sha>` and `:latest` (only on push to `main`, not on pull requests)
+
+Supply-chain hardening: third-party actions are pinned to full commit SHAs and the workflow token is read-only (`permissions: contents: read`).
 
 GitHub → Settings → Secrets and variables → Actions:
 
-- **Secrets:** `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `SONAR_TOKEN`
-- **Variables:** `AWS_REGION`, `SONAR_ORG`
+- **Secrets:** `ACCESS_KEY`, `SECRET_ACCESS_KEY` (IAM user for CI, ECR push only), `SONAR_TOKEN`
+- **Variables:** `AWS_REGION` (`ap-south-1`), `SONAR_ORG`, `SONAR_PROJECT_KEY`, `ECR_REPOSITORY`
 
-## AWS deployment (Target Architecture — Not Yet Deployed)
+## AWS deployment (ap-south-1, Mumbai)
 
-- EC2 instance running the `smartretail` container with Docker Compose, image pulled from ECR
-- Security group: only port **8080** (gateway) open to the public; **8761** (Eureka) restricted to the admin IP
-- RDS PostgreSQL in a private subnet (optional; local `postgres` container is used for the verified local setup)
-- Secrets Manager for the database password, IAM roles, CloudWatch logs, AWS Budgets alerts
-- Tags: `Project=SmartRetail`, `Owner=Group26`
+```
+Internet ──► Internet Gateway ──► Public subnet (10.0.0.0/20, 10.0.16.0/20)
+                                   EC2 Ubuntu 24.04 (m7i-flex.large) – smartretail container
+                                   Security group smartretail-app-sg: 8080 public, 22 key-based SSH
+                                                │ 5432 (only from smartretail-app-sg)
+                                                ▼
+                                   Private subnets (10.0.128.0/20, 10.0.144.0/20)
+                                   RDS PostgreSQL 16 (db.t4g.micro, Single-AZ, encrypted)
+                                   Security group smartretail-db-sg · Public access: No
+```
+
+| Area | Implementation |
+|---|---|
+| Network | Custom VPC `smartretail-vpc` (10.0.0.0/16) across 2 Availability Zones, 2 public + 2 private subnets, Internet Gateway, no NAT gateway (cost) |
+| Compute | EC2 in a public subnet running the `smartretail` image with Docker Compose |
+| Database | Amazon RDS for PostgreSQL 16 in a private DB subnet group; five databases (database-per-service); TLS connections; storage encryption (KMS `aws/rds`); automated backups |
+| Access control | IAM users per team member in `Group26-Admins`, root account used only for billing with MFA; EC2 IAM role instead of access keys on the server |
+| Network security | `smartretail-app-sg` (8080 public, SSH key-based only) and `smartretail-db-sg` (5432 only from the app security group); Eureka 8761 is not exposed publicly (viewed through an SSH tunnel) |
+| Secrets | DB password supplied through environment variables (`.env` on the server, never committed); CI credentials in GitHub Secrets |
+| Monitoring & cost | RDS PostgreSQL logs exported to CloudWatch, AWS Budgets alert, `Project=SmartRetail` cost-allocation tags, Free-tier instance classes |
+
+On EC2 the database host is the RDS endpoint and the local `postgres` container is not used:
+
+```bash
+# .env on the EC2 server (not committed)
+DB_HOST=<rds-endpoint>.ap-south-1.rds.amazonaws.com
+DB_USERNAME=postgres
+DB_PASSWORD=********
+```
+
+Production improvements (not enabled to stay within the Free tier): RDS Multi-AZ, Application Load Balancer with an Auto Scaling Group, NAT gateway, AWS Secrets Manager rotation, and SSM Session Manager instead of SSH.
 
 **Clean-up after the viva:** terminate EC2, delete RDS, ECR images, S3/CloudFront and the budget.
