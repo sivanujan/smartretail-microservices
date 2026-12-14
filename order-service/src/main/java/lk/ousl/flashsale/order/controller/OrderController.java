@@ -4,8 +4,10 @@ import jakarta.validation.Valid;
 import java.util.List;
 import lk.ousl.flashsale.order.dto.OrderRequest;
 import lk.ousl.flashsale.order.dto.OrderResponse;
+import lk.ousl.flashsale.order.model.Order;
 import lk.ousl.flashsale.order.service.OrderService;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
 @RestController
@@ -19,8 +21,7 @@ public class OrderController {
     }
 
     @PostMapping
-    @ResponseStatus(HttpStatus.CREATED)
-    public OrderResponse place(
+    public ResponseEntity<OrderResponse> place(
             @Valid @RequestBody OrderRequest request,
             @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKeyHeader
     ) {
@@ -34,7 +35,13 @@ public class OrderController {
                 request.paymentMethod(),
                 effectiveKey
         );
-        return service.placeOrder(normalized);
+        OrderResponse response = service.placeOrder(normalized);
+        HttpStatus status = switch (response.status()) {
+            case CONFIRMED -> HttpStatus.CREATED;
+            case PENDING -> HttpStatus.ACCEPTED;
+            case REJECTED -> HttpStatus.CONFLICT;
+        };
+        return ResponseEntity.status(status).body(response);
     }
 
     @GetMapping
